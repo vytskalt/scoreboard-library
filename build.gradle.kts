@@ -6,7 +6,7 @@ plugins {
 }
 
 allprojects {
-  version = "2.8.3"
+  version = "2.8.4"
   group = "net.megavex"
   description = "Powerful packet-level scoreboard library for Minecraft Paper/Spigot servers"
 
