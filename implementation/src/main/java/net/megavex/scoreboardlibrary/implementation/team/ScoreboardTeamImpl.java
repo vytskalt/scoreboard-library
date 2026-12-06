@@ -88,15 +88,15 @@ public final class ScoreboardTeamImpl implements ScoreboardTeam {
   }
 
   public void addPlayer(@NotNull Player player) {
-    TeamDisplayImpl teamDisplay = Objects.requireNonNull(displayMap.get(player));
-    if (teamDisplay.players().add(player)) {
+    TeamDisplayImpl teamDisplay = displayMap.get(player);
+    if (teamDisplay != null && teamDisplay.players().add(player)) {
       teamDisplay.packetAdapter().sendProperties(PropertiesPacketType.CREATE, Collections.singleton(player));
     }
   }
 
   public void removePlayer(@NotNull Player player) {
-    TeamDisplayImpl teamDisplay = Objects.requireNonNull(displayMap.remove(player));
-    if (teamDisplay.players().remove(player)) {
+    TeamDisplayImpl teamDisplay = displayMap.remove(player);
+    if (teamDisplay != null && teamDisplay.players().remove(player)) {
       teamDisplay.packetAdapter().removeTeam(Collections.singleton(player));
     }
   }
