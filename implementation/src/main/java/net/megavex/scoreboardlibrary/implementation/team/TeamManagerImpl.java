@@ -1,6 +1,7 @@
 package net.megavex.scoreboardlibrary.implementation.team;
 
 import com.google.common.base.Preconditions;
+
 import net.megavex.scoreboardlibrary.api.team.ScoreboardTeam;
 import net.megavex.scoreboardlibrary.api.team.TeamDisplay;
 import net.megavex.scoreboardlibrary.api.team.TeamManager;
@@ -14,7 +15,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -22,10 +22,12 @@ import java.util.function.Function;
 public final class TeamManagerImpl implements TeamManager, PlayerDisplayable {
   private final ScoreboardLibraryImpl scoreboardLibrary;
 
-  private final Set<Player> players = new HashSet<>(8);
-  private final List<Player> internalPlayers = new ArrayList<>(8);
+  private final Set<Player> players = new HashSet<>();
+  private final List<Player> internalPlayers = new ArrayList<>();
 
-  private final Map<String, ScoreboardTeamImpl> teams = new ConcurrentHashMap<>();
+  public final Map<String, ScoreboardTeamImpl> teams = new HashMap<>();
+  private final Map<String, ScoreboardTeamImpl> internalTeams = new HashMap<>();
+
   private final Queue<TeamManagerTask> taskQueue = new ConcurrentLinkedQueue<>();
   private boolean closed;
 
@@ -35,10 +37,10 @@ public final class TeamManagerImpl implements TeamManager, PlayerDisplayable {
 
   @Override
   public void close() {
-    if (!closed) {
-      closed = true;
-      taskQueue.add(TeamManagerTask.Close.INSTANCE);
-    }
+    if (closed)
+      return;
+    closed = true;
+    taskQueue.add(TeamManagerTask.Close.INSTANCE);
   }
 
   @Override
@@ -53,7 +55,9 @@ public final class TeamManagerImpl implements TeamManager, PlayerDisplayable {
 
   @Override
   public @NotNull Collection<ScoreboardTeam> teams() {
-    return closed ? Collections.emptySet() : Collections.unmodifiableCollection(teams.values());
+    // previously teams was ConcurrentHashMap which couldn't get ConcurrentModificationException,
+    // now its HashMap so have to return copy for compatibility with e.g. removeTeam
+    return closed ? Collections.emptySet() : new ArrayList<>(teams.values());
   }
 
   @Override
@@ -67,7 +71,8 @@ public final class TeamManagerImpl implements TeamManager, PlayerDisplayable {
   }
 
   @Override
-  public @NotNull ScoreboardTeam createIfAbsent(@NotNull String name, @Nullable BiFunction<Player, ScoreboardTeam, TeamDisplay> teamDisplayFunction) {
+  public @NotNull ScoreboardTeam createIfAbsent(@NotNull String name,
+      @Nullable BiFunction<Player, ScoreboardTeam, TeamDisplay> teamDisplayFunction) {
     Preconditions.checkNotNull(name);
     checkClosed();
     name = name.toLowerCase();
@@ -81,9 +86,19 @@ public final class TeamManagerImpl implements TeamManager, PlayerDisplayable {
     teams.put(name, team);
 
     for (Player player : players) {
-      TeamDisplay teamDisplay = teamDisplayFunction == null ? team.defaultDisplay() : teamDisplayFunction.apply(player, team);
-      validateTeamDisplay(team, teamDisplay);
-      team.displayMap().put(player, (TeamDisplayImpl) teamDisplay);
+      TeamDisplay teamDisplay = team.defaultDisplay();
+      if (teamDisplayFunction != null) {
+        try {
+          teamDisplay = teamDisplayFunction.apply(player, team);
+          validateTeamDisplay(team, teamDisplay);
+        } catch (Throwable t) {
+          teams.remove(name);
+          throw t;
+        }
+      }
+
+      team.apiDisplayMap.put(player, (TeamDisplayImpl) teamDisplay);
+      team.internalDisplayMap.put(player, (TeamDisplayImpl) teamDisplay);
     }
 
     TeamManagerTask.AddTeam task = new TeamManagerTask.AddTeam(team);
@@ -97,12 +112,12 @@ public final class TeamManagerImpl implements TeamManager, PlayerDisplayable {
     checkClosed();
 
     ScoreboardTeamImpl team = teams.remove(name.toLowerCase());
-    if (team != null) {
-      taskQueue.add(new TeamManagerTask.RemoveTeam(team));
-      return true;
+    if (team == null) {
+      return false;
     }
 
-    return false;
+    taskQueue.add(new TeamManagerTask.RemoveTeam(team));
+    return true;
   }
 
   @Override
@@ -111,13 +126,17 @@ public final class TeamManagerImpl implements TeamManager, PlayerDisplayable {
     Preconditions.checkArgument(team.teamManager() == this);
     checkClosed();
 
-    if (teams.remove(team.name(), (ScoreboardTeamImpl) team)) {
-      taskQueue.add(new TeamManagerTask.RemoveTeam((ScoreboardTeamImpl) team));
+    ScoreboardTeamImpl impl = (ScoreboardTeamImpl) team;
+    if (!teams.remove(team.name(), impl)) {
+      return;
     }
+
+    taskQueue.add(new TeamManagerTask.RemoveTeam((ScoreboardTeamImpl) team));
   }
 
   @Override
-  public boolean addPlayer(@NotNull Player player, @Nullable Function<ScoreboardTeam, TeamDisplay> teamDisplayFunction) {
+  public boolean addPlayer(@NotNull Player player,
+      @Nullable Function<ScoreboardTeam, TeamDisplay> teamDisplayFunction) {
     Preconditions.checkNotNull(player);
     checkClosed();
 
@@ -125,13 +144,29 @@ public final class TeamManagerImpl implements TeamManager, PlayerDisplayable {
       return false;
     }
 
-    for (ScoreboardTeamImpl team : teams.values()) {
-      TeamDisplay teamDisplay = teamDisplayFunction == null ? team.defaultDisplay() : teamDisplayFunction.apply(team);
-      validateTeamDisplay(team, teamDisplay);
-      team.displayMap().put(player, (TeamDisplayImpl) teamDisplay);
+    Map<ScoreboardTeam, TeamDisplayImpl> displays = Collections.emptyMap();
+    if (teamDisplayFunction != null) {
+      displays = new HashMap<>();
+
+      for (ScoreboardTeamImpl team : teams.values()) {
+        TeamDisplay teamDisplay;
+        try {
+          teamDisplay = teamDisplayFunction.apply(team);
+          validateTeamDisplay(team, teamDisplay);
+        } catch (Throwable t) {
+          players.remove(player);
+          throw t;
+        }
+        displays.put(team, (TeamDisplayImpl) teamDisplay);
+      }
     }
 
-    taskQueue.add(new TeamManagerTask.AddPlayer(player));
+    for (ScoreboardTeamImpl team : teams.values()) {
+      TeamDisplay teamDisplay = displays.getOrDefault(team, team.defaultDisplay());
+      team.apiDisplayMap.put(player, (TeamDisplayImpl) teamDisplay);
+    }
+
+    taskQueue.add(new TeamManagerTask.AddPlayer(player, displays));
     return true;
   }
 
@@ -142,6 +177,10 @@ public final class TeamManagerImpl implements TeamManager, PlayerDisplayable {
 
     if (!players.remove(player)) {
       return false;
+    }
+
+    for (ScoreboardTeamImpl team : teams.values()) {
+      team.apiDisplayMap.remove(player);
     }
 
     TeamManagerTask.RemovePlayer task = new TeamManagerTask.RemovePlayer(player, null);
@@ -156,6 +195,10 @@ public final class TeamManagerImpl implements TeamManager, PlayerDisplayable {
 
     if (!players.remove(player)) {
       return CompletableFuture.completedFuture(null);
+    }
+
+    for (ScoreboardTeamImpl team : teams.values()) {
+      team.apiDisplayMap.remove(player);
     }
 
     CompletableFuture<Void> future = new CompletableFuture<>();
@@ -174,7 +217,7 @@ public final class TeamManagerImpl implements TeamManager, PlayerDisplayable {
 
   @Override
   public void display(@NotNull Player player) {
-    for (ScoreboardTeamImpl team : teams.values()) {
+    for (ScoreboardTeamImpl team : internalTeams.values()) {
       team.addPlayer(player);
     }
   }
@@ -187,10 +230,13 @@ public final class TeamManagerImpl implements TeamManager, PlayerDisplayable {
       }
 
       if (task instanceof TeamManagerTask.Close) {
-        for (ScoreboardTeamImpl team : teams.values()) {
-          for (TeamDisplayImpl value : team.displayMap().values()) {
-            value.packetAdapter().removeTeam(value.players());
+        for (ScoreboardTeamImpl team : internalTeams.values()) {
+          Set<Player> removePlayers = new HashSet<>();
+
+          for (TeamDisplayImpl display : team.internalDisplayMap.values()) {
+            removePlayers.addAll(display.internalPlayers);
           }
+          team.defaultDisplay().packetAdapter().removeTeam(removePlayers);
         }
 
         for (Player player : internalPlayers) {
@@ -199,12 +245,20 @@ public final class TeamManagerImpl implements TeamManager, PlayerDisplayable {
         return false;
       } else if (task instanceof TeamManagerTask.AddPlayer) {
         TeamManagerTask.AddPlayer addPlayerTask = (TeamManagerTask.AddPlayer) task;
-        @NotNull ScoreboardLibraryPlayer slPlayer = scoreboardLibrary.getOrCreatePlayer(addPlayerTask.player());
+        for (ScoreboardTeamImpl team : internalTeams.values()) {
+          TeamDisplayImpl display = addPlayerTask.displays.get(team);
+          if (display != null) {
+            team.internalDisplayMap.put(addPlayerTask.player(), display);
+          }
+        }
+
+        @NotNull
+        ScoreboardLibraryPlayer slPlayer = scoreboardLibrary.getOrCreatePlayer(addPlayerTask.player());
         slPlayer.teamManagerQueue().add(this);
         internalPlayers.add(addPlayerTask.player());
       } else if (task instanceof TeamManagerTask.RemovePlayer) {
         TeamManagerTask.RemovePlayer removePlayerTask = (TeamManagerTask.RemovePlayer) task;
-        for (ScoreboardTeamImpl team : teams.values()) {
+        for (ScoreboardTeamImpl team : internalTeams.values()) {
           team.removePlayer(removePlayerTask.player());
         }
 
@@ -215,16 +269,22 @@ public final class TeamManagerImpl implements TeamManager, PlayerDisplayable {
         }
       } else if (task instanceof TeamManagerTask.ReloadPlayer) {
         TeamManagerTask.ReloadPlayer reloadPlayerTask = (TeamManagerTask.ReloadPlayer) task;
-        for (ScoreboardTeamImpl team : teams.values()) {
-          TeamDisplayImpl teamDisplay = team.displayMap().get(reloadPlayerTask.player());
+        Player player = reloadPlayerTask.player();
+        for (ScoreboardTeamImpl team : internalTeams.values()) {
+          TeamDisplayImpl teamDisplay = team.internalDisplayMap.get(player);
           if (teamDisplay != null) {
-            teamDisplay.packetAdapter().sendProperties(PropertiesPacketType.UPDATE, Collections.singleton(reloadPlayerTask.player()));
+            ScoreboardLibraryPlayer slPlayer = scoreboardLibrary.getPlayer(player);
+            if (slPlayer != null && slPlayer.teamManagerQueue().current() == this) {
+              teamDisplay.packetAdapter().sendProperties(PropertiesPacketType.UPDATE,
+                  Collections.singleton(reloadPlayerTask.player()));
+            }
           }
         }
       } else if (task instanceof TeamManagerTask.AddTeam) {
         TeamManagerTask.AddTeam addTeamTask = (TeamManagerTask.AddTeam) task;
         ScoreboardTeamImpl team = addTeamTask.team();
-        for (Player player : team.displayMap().keySet()) {
+        internalTeams.put(team.name(), team);
+        for (Player player : internalPlayers) {
           ScoreboardLibraryPlayer slPlayer = scoreboardLibrary.getPlayer(player);
           if (slPlayer != null && slPlayer.teamManagerQueue().current() == this) {
             team.addPlayer(player);
@@ -232,24 +292,34 @@ public final class TeamManagerImpl implements TeamManager, PlayerDisplayable {
         }
       } else if (task instanceof TeamManagerTask.RemoveTeam) {
         TeamManagerTask.RemoveTeam removeTeamTask = (TeamManagerTask.RemoveTeam) task;
-        for (TeamDisplayImpl value : removeTeamTask.team().displayMap().values()) {
-          value.packetAdapter().removeTeam(value.players());
+        internalTeams.remove(removeTeamTask.team().name());
+
+        Set<Player> removePlayers = new HashSet<>();
+        for (TeamDisplayImpl display : removeTeamTask.team().internalDisplayMap.values()) {
+          removePlayers.addAll(display.internalPlayers);
         }
+        removeTeamTask.team().defaultDisplay().packetAdapter().removeTeam(removePlayers);
       } else if (task instanceof TeamManagerTask.UpdateTeamDisplay) {
         TeamManagerTask.UpdateTeamDisplay updateTeamDisplayTask = (TeamManagerTask.UpdateTeamDisplay) task;
-        @NotNull TeamDisplayImpl teamDisplay = updateTeamDisplayTask.teamDisplay();
+        @NotNull
+        TeamDisplayImpl teamDisplay = updateTeamDisplayTask.teamDisplay();
         teamDisplay.handleUpdateDisplay();
       } else if (task instanceof TeamManagerTask.AddEntries) {
         TeamManagerTask.AddEntries addEntriesTask = (TeamManagerTask.AddEntries) task;
-        @NotNull TeamDisplayImpl teamDisplay = addEntriesTask.teamDisplay();
+        @NotNull
+        TeamDisplayImpl teamDisplay = addEntriesTask.teamDisplay();
         teamDisplay.handleAddEntries(addEntriesTask.entries());
       } else if (task instanceof TeamManagerTask.RemoveEntries) {
         TeamManagerTask.RemoveEntries removeEntriesTask = (TeamManagerTask.RemoveEntries) task;
-        @NotNull TeamDisplayImpl teamDisplay = removeEntriesTask.teamDisplay();
+        @NotNull
+        TeamDisplayImpl teamDisplay = removeEntriesTask.teamDisplay();
         teamDisplay.handleRemoveEntries(removeEntriesTask.entries());
       } else if (task instanceof TeamManagerTask.ChangeTeamDisplay) {
         TeamManagerTask.ChangeTeamDisplay changeTeamDisplayTask = (TeamManagerTask.ChangeTeamDisplay) task;
-        changeTeamDisplayTask.team().changeTeamDisplay(changeTeamDisplayTask.player(), changeTeamDisplayTask.oldTeamDisplay(), changeTeamDisplayTask.newTeamDisplay());
+        changeTeamDisplayTask.team().internalDisplayMap.put(changeTeamDisplayTask.player(),
+            changeTeamDisplayTask.newTeamDisplay());
+        changeTeamDisplayTask.team().changeTeamDisplay(changeTeamDisplayTask.player(),
+            changeTeamDisplayTask.oldTeamDisplay(), changeTeamDisplayTask.newTeamDisplay());
       }
     }
     return true;

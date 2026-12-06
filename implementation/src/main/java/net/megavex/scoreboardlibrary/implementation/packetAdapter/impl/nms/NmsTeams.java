@@ -133,7 +133,8 @@ public final class NmsTeams {
       nmsCollisionRule = otherProps.collisionRule().key();
     }
 
-    Object chatFormattingColor = ADVENTURE_TO_NMS_CHAT_FORMATTING.get(otherProps.playerColor() != null ? otherProps.playerColor() : NamedTextColor.WHITE);
+    NamedTextColor playerColor = otherProps.playerColor();
+    Object chatFormattingColor = ADVENTURE_TO_NMS_CHAT_FORMATTING.get(playerColor != null ? playerColor : NamedTextColor.WHITE);
 
     DISPLAY_NAME_FIELD.set(teamPacket, displayName);
     PREFIX_FIELD.set(teamPacket, playerPrefix);

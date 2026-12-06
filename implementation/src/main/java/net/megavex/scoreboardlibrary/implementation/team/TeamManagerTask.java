@@ -4,7 +4,10 @@ import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import net.megavex.scoreboardlibrary.api.team.ScoreboardTeam;
+
 import java.util.Collection;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 public class TeamManagerTask {
@@ -20,9 +23,11 @@ public class TeamManagerTask {
 
   public static final class AddPlayer extends TeamManagerTask {
     private final Player player;
+    public final Map<ScoreboardTeam, TeamDisplayImpl> displays;
 
-    public AddPlayer(@NotNull Player player) {
+    public AddPlayer(@NotNull Player player, @NotNull Map<ScoreboardTeam, TeamDisplayImpl> displays) {
       this.player = player;
+      this.displays = displays;
     }
 
     public @NotNull Player player() {

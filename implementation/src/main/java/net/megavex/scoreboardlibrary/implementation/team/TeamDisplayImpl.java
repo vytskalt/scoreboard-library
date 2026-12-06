@@ -23,16 +23,16 @@ import static net.kyori.adventure.text.Component.empty;
 public final class TeamDisplayImpl implements TeamDisplay, ImmutableTeamProperties<Component> {
   private final ScoreboardTeamImpl team;
   private final TeamDisplayPacketAdapter packetAdapter;
-  private final Set<Player> players = new HashSet<>(4);
+  public final Set<Player> internalPlayers = new HashSet<>(4);
   private final List<String> entries = new ArrayList<>(4);
   private final List<String> syncedEntries = new ArrayList<>(4);
-  private Component displayName = empty(),
-    prefix = empty(),
-    suffix = empty();
-  private boolean friendlyFire, canSeeFriendlyInvisibles;
-  private NameTagVisibility nameTagVisibility = NameTagVisibility.ALWAYS;
-  private CollisionRule collisionRule = CollisionRule.ALWAYS;
-  private NamedTextColor playerColor = null;
+  private volatile Component displayName = empty(),
+      prefix = empty(),
+      suffix = empty();
+  private volatile boolean friendlyFire, canSeeFriendlyInvisibles;
+  private volatile NameTagVisibility nameTagVisibility = NameTagVisibility.ALWAYS;
+  private volatile CollisionRule collisionRule = CollisionRule.ALWAYS;
+  private volatile NamedTextColor playerColor = null;
 
   public TeamDisplayImpl(@NotNull ScoreboardTeamImpl team) {
     this.team = team;
@@ -57,6 +57,8 @@ public final class TeamDisplayImpl implements TeamDisplay, ImmutableTeamProperti
 
   @Override
   public boolean addEntry(@NotNull String entry) {
+    checkClosed();
+
     if (!entries.contains(entry)) {
       entries.add(entry);
       team.teamManager().taskQueue().add(new TeamManagerTask.AddEntries(this, Collections.singleton(entry)));
@@ -68,6 +70,8 @@ public final class TeamDisplayImpl implements TeamDisplay, ImmutableTeamProperti
 
   @Override
   public boolean addEntries(@NotNull Collection<String> entries) {
+    checkClosed();
+
     Set<String> existing = new HashSet<>(this.entries);
     List<String> toAdd = new ArrayList<>(entries);
     toAdd.removeIf(existing::contains);
@@ -82,6 +86,8 @@ public final class TeamDisplayImpl implements TeamDisplay, ImmutableTeamProperti
 
   @Override
   public boolean removeEntry(@NotNull String entry) {
+    checkClosed();
+
     if (entries.remove(entry)) {
       team.teamManager().taskQueue().add(new TeamManagerTask.RemoveEntries(this, Collections.singleton(entry)));
       return true;
@@ -92,6 +98,8 @@ public final class TeamDisplayImpl implements TeamDisplay, ImmutableTeamProperti
 
   @Override
   public boolean removeEntries(@NotNull Collection<String> entries) {
+    checkClosed();
+
     List<String> toRemove = new ArrayList<>(entries);
     toRemove.retainAll(this.entries);
     if (!toRemove.isEmpty()) {
@@ -111,6 +119,7 @@ public final class TeamDisplayImpl implements TeamDisplay, ImmutableTeamProperti
   @Override
   public @NotNull TeamDisplay displayName(@NotNull ComponentLike displayName) {
     Preconditions.checkNotNull(displayName);
+    checkClosed();
 
     Component component = displayName.asComponent();
     if (!Objects.equals(this.displayName, component)) {
@@ -129,6 +138,7 @@ public final class TeamDisplayImpl implements TeamDisplay, ImmutableTeamProperti
   @Override
   public @NotNull TeamDisplay prefix(@NotNull ComponentLike prefix) {
     Preconditions.checkNotNull(prefix);
+    checkClosed();
 
     Component component = prefix.asComponent();
     if (!Objects.equals(this.prefix, component)) {
@@ -147,6 +157,7 @@ public final class TeamDisplayImpl implements TeamDisplay, ImmutableTeamProperti
   @Override
   public @NotNull TeamDisplay suffix(@NotNull ComponentLike suffix) {
     Preconditions.checkNotNull(suffix);
+    checkClosed();
 
     Component component = suffix.asComponent();
     if (!Objects.equals(this.suffix, component)) {
@@ -164,6 +175,8 @@ public final class TeamDisplayImpl implements TeamDisplay, ImmutableTeamProperti
 
   @Override
   public @NotNull TeamDisplay friendlyFire(boolean friendlyFire) {
+    checkClosed();
+
     if (this.friendlyFire != friendlyFire) {
       this.friendlyFire = friendlyFire;
       scheduleUpdate();
@@ -179,6 +192,8 @@ public final class TeamDisplayImpl implements TeamDisplay, ImmutableTeamProperti
 
   @Override
   public @NotNull TeamDisplay canSeeFriendlyInvisibles(boolean canSeeFriendlyInvisibles) {
+    checkClosed();
+
     if (this.canSeeFriendlyInvisibles != canSeeFriendlyInvisibles) {
       this.canSeeFriendlyInvisibles = canSeeFriendlyInvisibles;
       scheduleUpdate();
@@ -195,6 +210,7 @@ public final class TeamDisplayImpl implements TeamDisplay, ImmutableTeamProperti
   @Override
   public @NotNull TeamDisplay nameTagVisibility(@NotNull NameTagVisibility nameTagVisibility) {
     Preconditions.checkNotNull(nameTagVisibility);
+    checkClosed();
 
     if (!Objects.equals(this.nameTagVisibility, nameTagVisibility)) {
       this.nameTagVisibility = nameTagVisibility;
@@ -212,6 +228,7 @@ public final class TeamDisplayImpl implements TeamDisplay, ImmutableTeamProperti
   @Override
   public @NotNull TeamDisplay collisionRule(@NotNull CollisionRule collisionRule) {
     Preconditions.checkNotNull(collisionRule);
+    checkClosed();
 
     if (!Objects.equals(this.collisionRule, collisionRule)) {
       this.collisionRule = collisionRule;
@@ -228,6 +245,8 @@ public final class TeamDisplayImpl implements TeamDisplay, ImmutableTeamProperti
 
   @Override
   public @NotNull TeamDisplay playerColor(@Nullable NamedTextColor playerColor) {
+    checkClosed();
+
     if (!Objects.equals(this.playerColor, playerColor)) {
       this.playerColor = playerColor;
       scheduleUpdate();
@@ -238,6 +257,7 @@ public final class TeamDisplayImpl implements TeamDisplay, ImmutableTeamProperti
 
   @Override
   public void refresh() {
+    checkClosed();
     scheduleUpdate();
   }
 
@@ -245,23 +265,19 @@ public final class TeamDisplayImpl implements TeamDisplay, ImmutableTeamProperti
     return packetAdapter;
   }
 
-  public @NotNull Set<Player> players() {
-    return players;
-  }
-
   public void handleUpdateDisplay() {
     packetAdapter.updateTeamPackets();
-    packetAdapter().sendProperties(PropertiesPacketType.UPDATE, players());
+    packetAdapter().sendProperties(PropertiesPacketType.UPDATE, internalPlayers);
   }
 
   public void handleAddEntries(@NotNull Collection<String> newEntries) {
-    packetAdapter.sendEntries(EntriesPacketType.ADD, players(), newEntries);
+    packetAdapter.sendEntries(EntriesPacketType.ADD, internalPlayers, newEntries);
     syncedEntries.addAll(newEntries);
     packetAdapter.updateTeamPackets();
   }
 
   public void handleRemoveEntries(@NotNull Collection<String> oldEntries) {
-    packetAdapter.sendEntries(EntriesPacketType.REMOVE, players(), oldEntries);
+    packetAdapter.sendEntries(EntriesPacketType.REMOVE, internalPlayers, oldEntries);
     syncedEntries.removeAll(oldEntries);
     packetAdapter.updateTeamPackets();
   }
@@ -269,10 +285,17 @@ public final class TeamDisplayImpl implements TeamDisplay, ImmutableTeamProperti
   private void scheduleUpdate() {
     Queue<TeamManagerTask> taskQueue = team.teamManager().taskQueue();
     TeamManagerTask lastTask = taskQueue.peek();
-    if (lastTask instanceof TeamManagerTask.UpdateTeamDisplay && ((TeamManagerTask.UpdateTeamDisplay) lastTask).teamDisplay() == this) {
+    if (lastTask instanceof TeamManagerTask.UpdateTeamDisplay
+        && ((TeamManagerTask.UpdateTeamDisplay) lastTask).teamDisplay() == this) {
       return;
     }
 
     taskQueue.add(new TeamManagerTask.UpdateTeamDisplay(this));
+  }
+
+  private void checkClosed() {
+    if (!team.isValid()) {
+      throw new IllegalStateException("TeamDisplay is closed (team removed or TeamManager closed)");
+    }
   }
 }

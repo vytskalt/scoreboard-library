@@ -56,7 +56,9 @@ public interface TeamManager {
    * Creates a team with a name if one doesn't already exist and returns it.
    *
    * @param name                name of team
-   * @param teamDisplayFunction a function that provides the team display to set for each player
+   * @param teamDisplayFunction a function that provides the team display to set for each player.
+   *                            This function may not do any write operations on this TeamManager except
+   *                            for creating displays on the provided ScoreboardTeam.
    * @return team
    */
   @NotNull ScoreboardTeam createIfAbsent(@NotNull String name, @Nullable BiFunction<Player, ScoreboardTeam, TeamDisplay> teamDisplayFunction);
@@ -106,7 +108,9 @@ public interface TeamManager {
    * will start seeing it once they are removed from all previous TeamManagers.
    *
    * @param player              player to add
-   * @param teamDisplayFunction a function that provides the team display to set for each team
+   * @param teamDisplayFunction a function that provides the team display to set for each team.
+   *                            This function may not do any write operations on this TeamManager except
+   *                            for creating displays on the provided ScoreboardTeam.
    * @return whether the player was added
    */
   boolean addPlayer(@NotNull Player player, @Nullable Function<ScoreboardTeam, TeamDisplay> teamDisplayFunction);
@@ -126,6 +130,8 @@ public interface TeamManager {
    *
    * @param players viewers to add
    * @param teamDisplayFunction a function that provides the team display to set for each team
+   *                            This function may not do any write operations on this TeamManager except
+   *                            for creating displays on the provided ScoreboardTeam.
    * @see #addPlayer
    */
   default void addPlayers(@NotNull Collection<Player> players, @Nullable Function<ScoreboardTeam, TeamDisplay> teamDisplayFunction) {

@@ -10,7 +10,6 @@ import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 
 public final class ScoreboardTeamImpl implements ScoreboardTeam {
   private final TeamManagerImpl teamManager;
@@ -18,7 +17,8 @@ public final class ScoreboardTeamImpl implements ScoreboardTeam {
   private final TeamsPacketAdapter packetAdapter;
 
   private final TeamDisplayImpl defaultDisplay;
-  private final Map<Player, TeamDisplayImpl> displayMap = new ConcurrentHashMap<>();
+  public final Map<Player, TeamDisplayImpl> internalDisplayMap = new HashMap<>();
+  public final Map<Player, TeamDisplayImpl> apiDisplayMap = new HashMap<>();
 
   public ScoreboardTeamImpl(@NotNull TeamManagerImpl teamManager, @NotNull String name) {
     this.teamManager = teamManager;
@@ -50,13 +50,14 @@ public final class ScoreboardTeamImpl implements ScoreboardTeam {
       throw new IllegalArgumentException("player not in TeamManager");
     }
 
-    return Objects.requireNonNull(displayMap.get(player));
+    return apiDisplayMap.getOrDefault(player, defaultDisplay);
   }
 
   @Override
   public void display(@NotNull Player player, @NotNull TeamDisplay teamDisplay) {
     Preconditions.checkNotNull(player);
     Preconditions.checkNotNull(teamDisplay);
+    checkClosed();
 
     if (!teamManager.players().contains(player)) {
       throw new IllegalArgumentException("player not in TeamManager");
@@ -66,12 +67,13 @@ public final class ScoreboardTeamImpl implements ScoreboardTeam {
       throw new IllegalArgumentException("invalid TeamDisplay");
     }
 
-    TeamDisplayImpl oldTeamDisplay = Objects.requireNonNull(displayMap.put(player, (TeamDisplayImpl) teamDisplay));
+    TeamDisplayImpl oldTeamDisplay = Objects.requireNonNull(apiDisplayMap.put(player, (TeamDisplayImpl) teamDisplay));
     if (oldTeamDisplay == teamDisplay) {
       return;
     }
 
-    teamManager.taskQueue().add(new TeamManagerTask.ChangeTeamDisplay(player, this, oldTeamDisplay, (TeamDisplayImpl) teamDisplay));
+    teamManager.taskQueue()
+        .add(new TeamManagerTask.ChangeTeamDisplay(player, this, oldTeamDisplay, (TeamDisplayImpl) teamDisplay));
   }
 
   @Override
@@ -83,30 +85,27 @@ public final class ScoreboardTeamImpl implements ScoreboardTeam {
     return packetAdapter;
   }
 
-  public @NotNull Map<Player, TeamDisplayImpl> displayMap() {
-    return displayMap;
-  }
-
   public void addPlayer(@NotNull Player player) {
-    TeamDisplayImpl teamDisplay = displayMap.get(player);
-    if (teamDisplay != null && teamDisplay.players().add(player)) {
+    TeamDisplayImpl teamDisplay = internalDisplayMap.computeIfAbsent(player, i -> defaultDisplay);
+    if (teamDisplay.internalPlayers.add(player)) {
       teamDisplay.packetAdapter().sendProperties(PropertiesPacketType.CREATE, Collections.singleton(player));
     }
   }
 
   public void removePlayer(@NotNull Player player) {
-    TeamDisplayImpl teamDisplay = displayMap.remove(player);
-    if (teamDisplay != null && teamDisplay.players().remove(player)) {
+    TeamDisplayImpl teamDisplay = internalDisplayMap.remove(player);
+    if (teamDisplay != null && teamDisplay.internalPlayers.remove(player)) {
       teamDisplay.packetAdapter().removeTeam(Collections.singleton(player));
     }
   }
 
-  public void changeTeamDisplay(@NotNull Player player, @NotNull TeamDisplayImpl oldTeamDisplay, @NotNull TeamDisplayImpl newTeamDisplay) {
-    if (!oldTeamDisplay.players().remove(player)) {
+  public void changeTeamDisplay(@NotNull Player player, @NotNull TeamDisplayImpl oldTeamDisplay,
+      @NotNull TeamDisplayImpl newTeamDisplay) {
+    if (!oldTeamDisplay.internalPlayers.remove(player)) {
       return;
     }
 
-    newTeamDisplay.players().add(player);
+    newTeamDisplay.internalPlayers.add(player);
 
     Collection<Player> singleton = Collections.singleton(player);
     newTeamDisplay.packetAdapter().sendProperties(PropertiesPacketType.UPDATE, singleton);
@@ -129,6 +128,16 @@ public final class ScoreboardTeamImpl implements ScoreboardTeam {
     entries.removeAll(oldEntries);
     if (!entries.isEmpty()) {
       newTeamDisplay.packetAdapter().sendEntries(EntriesPacketType.ADD, singleton, entries);
+    }
+  }
+
+  public boolean isValid() {
+    return !teamManager.closed() && teamManager.teams.get(name) == this;
+  }
+
+  private void checkClosed() {
+    if (!isValid()) {
+      throw new IllegalStateException("ScoreboardTeam is closed (removed or TeamManager closed)");
     }
   }
 }
