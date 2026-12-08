@@ -257,7 +257,7 @@ create_server "26.3-paper" "jdk25"
 
 create_spigot_server "26.3" "jdk25" "true"
 
-# --- 26.4-rc-1 ---
+# --- 26.4 ---
 
-download_file "26.4-rc-1-paper.jar" "https://fill-data.papermc.io/v1/objects/722352e5d9c1cec83ea70c708a6633af8d16d9e15425dd891f52479c1f6e6c3f/paper-26.4-rc-1-32.jar" "722352e5d9c1cec83ea70c708a6633af8d16d9e15425dd891f52479c1f6e6c3f"
-create_server "26.4-rc-1-paper" "jdk25"
+download_file "26.4-paper.jar" "https://fill-data.papermc.io/v1/objects/c877126718929c3b9c8246e3ffefd8abbccd1187caf1b70165c7f98f49e64ab4/paper-26.4-50.jar" "c877126718929c3b9c8246e3ffefd8abbccd1187caf1b70165c7f98f49e64ab4"
+create_server "26.4-paper" "jdk25"

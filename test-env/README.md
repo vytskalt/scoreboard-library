@@ -28,7 +28,7 @@
 - [x] 26.1.2 (Spigot)
 - [x] 26.2
 - [x] 26.3
-- [x] 26.4-rc-1 (Paper)
+- [x] 26.4 (Paper)
 
 ## Untested server versions
 
