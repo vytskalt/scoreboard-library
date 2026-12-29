@@ -43,6 +43,24 @@ public final class ComponentSidebarLayoutTest {
     Assert.equals(title, sidebar.title());
   }
 
+  public static void customLineLimit(int maxLines) {
+    Sidebar custom = new NoopScoreboardLibrary().createSidebar(maxLines);
+    SidebarComponent title = SidebarComponent.blankLine();
+    ComponentSidebarLayout full = new ComponentSidebarLayout(title, drawable -> {
+      for (int i = 0; i < maxLines; i++) {
+        drawable.drawLine(text(i));
+      }
+    });
+    full.apply(custom);
+    Assert.equals(text(maxLines - 1), custom.line(maxLines - 1));
+
+    new ComponentSidebarLayout(title, SidebarComponent.staticLine(text("first"))).apply(custom);
+    Assert.equals(text("first"), custom.line(0));
+    for (int i = 1; i < maxLines; i++) {
+      Assert.isNull(custom.line(i));
+    }
+  }
+
   public static void animatedLines() {
     SidebarAnimation<Component> animation = new CollectionSidebarAnimation<>(Arrays.asList(text("frame 1"), text("frame 2")));
     SidebarComponent lines = SidebarComponent.builder().addAnimatedLine(animation).build();
