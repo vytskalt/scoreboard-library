@@ -48,7 +48,7 @@ public final class ComponentSidebarLayout {
     SidebarLineDrawable linesDrawable = new SidebarLineDrawable(sidebar);
     linesComponent.draw(linesDrawable);
 
-    for (int i = linesDrawable.index; i < Sidebar.MAX_LINES; i++) {
+    for (int i = linesDrawable.index; i < sidebar.maxLines(); i++) {
       sidebar.line(i, null);
     }
   }

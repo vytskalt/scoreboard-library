@@ -12,6 +12,8 @@ public final class Main {
     CollectionAnimationTest.loopTest();
 
     ComponentSidebarLayoutTest.maxLines();
+    ComponentSidebarLayoutTest.customLineLimit(3);
+    ComponentSidebarLayoutTest.customLineLimit(17);
     ComponentSidebarLayoutTest.titleComponent();
     ComponentSidebarLayoutTest.animatedLines();
     ComponentSidebarLayoutTest.animatedComponents();
